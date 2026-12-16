@@ -105,16 +105,27 @@ function getToolDrawings(tool) {
 }
 
   const [newTool, setNewTool] = useState({
-    srNo: '',
     toolType: 'CARBIDE DRILL',
     toolDia: '',
     fluteLength: '',
     shankDia: '',
     oal: '',
+    quantity: '',
     drawings: [],
   });
+function isSameTool(a, b) {
+  return (
+    (a.toolType || '').trim().toLowerCase() === (b.toolType || '').trim().toLowerCase() &&
+    (a.toolDia || '').trim() === (b.toolDia || '').trim() &&
+    (a.fluteLength || '').trim() === (b.fluteLength || '').trim() &&
+    (a.shankDia || '').trim() === (b.shankDia || '').trim() &&
+    (a.oal || '').trim() === (b.oal || '').trim()
+  );
+}
+
   const [drawingInput, setDrawingInput] = useState('');
   const [editDrawingInput, setEditDrawingInput] = useState('');
+  const [duplicateError, setDuplicateError] = useState('');
 
   const handleAddDrawingToNewTool = () => {
     const trimmed = drawingInput.trim();
@@ -139,29 +150,40 @@ function getToolDrawings(tool) {
     e.preventDefault();
     if (!newTool.toolType || !newTool.toolDia) return;
 
+    const alreadyExists = tools.some((item) => isSameTool(item, newTool));
+    if (alreadyExists) {
+      setDuplicateError('Already exists! This tool is already in the list.');
+      return;
+    }
+
+    setDuplicateError('');
+
     const pendingDrawing = drawingInput.trim();
     const finalDrawings =
       pendingDrawing && !newTool.drawings.includes(pendingDrawing)
         ? [...newTool.drawings, pendingDrawing]
         : newTool.drawings;
 
+    const initialStock = newTool.quantity !== '' ? newTool.quantity : '1';
     setTools((prev) => [
       ...prev,
       {
         id: Date.now(),
+        srNo: String(prev.length + 1),
         ...newTool,
         drawings: finalDrawings,
-        stock: '1',
+        quantity: initialStock,
+        stock: initialStock,
       },
     ]);
 
     setNewTool({
-      srNo: '',
       toolType: 'CARBIDE DRILL',
       toolDia: '',
       fluteLength: '',
       shankDia: '',
       oal: '',
+      quantity: '',
       drawings: [],
     });
     setDrawingInput('');
@@ -233,7 +255,16 @@ function getToolDrawings(tool) {
         ? [...currentDrawings, pendingDrawing]
         : currentDrawings;
 
-    const updatedTool = { ...editToolData, drawings: finalDrawings };
+    const syncedQty =
+      editToolData.quantity !== undefined && editToolData.quantity !== ''
+        ? editToolData.quantity
+        : editToolData.stock || '1';
+    const updatedTool = {
+      ...editToolData,
+      drawings: finalDrawings,
+      quantity: syncedQty,
+      stock: syncedQty,
+    };
 
     setTools((prev) =>
       prev.map((item) => (item.id === updatedTool.id ? updatedTool : item))
@@ -417,12 +448,6 @@ function getToolDrawings(tool) {
               </div>
 
               <form className="add-form" onSubmit={handleAddTool}>
-                <input
-                  type="text"
-                  placeholder="SR NO"
-                  value={newTool.srNo}
-                  onChange={(e) => setNewTool({ ...newTool, srNo: e.target.value })}
-                />
                 <select
                   value={newTool.toolType}
                   onChange={(e) => setNewTool({ ...newTool, toolType: e.target.value })}
@@ -481,6 +506,13 @@ function getToolDrawings(tool) {
                     +
                   </button>
                 </div>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Quantity"
+                  value={newTool.quantity}
+                  onChange={(e) => setNewTool({ ...newTool, quantity: e.target.value })}
+                />
                 <button type="submit" className="btn btn-primary">
                   + Add Tool
                 </button>
@@ -502,6 +534,19 @@ function getToolDrawings(tool) {
                 )}
               </form>
 
+              {duplicateError && (
+                <div className="error-banner">
+                  <span>⚠️ {duplicateError}</span>
+                  <button
+                    type="button"
+                    className="error-close-btn"
+                    onClick={() => setDuplicateError('')}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
               <div className="table-wrapper">
                 <table className="data-table">
                   <thead>
@@ -513,6 +558,7 @@ function getToolDrawings(tool) {
                       <th>SHANK DIA</th>
                       <th>OAL</th>
                       <th>Drawing</th>
+                      <th>Quantity</th>
                       <th>Action</th>
                     </tr>
                   </thead>
@@ -643,6 +689,20 @@ function getToolDrawings(tool) {
                                   </div>
                                 </td>
                                 <td>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    className="inline-edit-input"
+                                    value={editToolData.quantity || ''}
+                                    onChange={(e) =>
+                                      setEditToolData({
+                                        ...editToolData,
+                                        quantity: e.target.value,
+                                      })
+                                    }
+                                  />
+                                </td>
+                                <td>
                                   <div className="action-buttons">
                                     <button
                                       type="button"
@@ -679,6 +739,11 @@ function getToolDrawings(tool) {
                                     <span className="sr-empty">0</span>
                                   )}
                                 </td>
+                                <td className="num-cell">
+                                  {tool.stock && tool.stock !== '0'
+                                    ? tool.stock
+                                    : tool.quantity || '1'}
+                                </td>
                                 <td>
                                   <div className="action-buttons">
                                     <button
@@ -711,7 +776,7 @@ function getToolDrawings(tool) {
                       })
                     ) : (
                       <tr>
-                        <td colSpan="8" className="empty-row">
+                        <td colSpan="9" className="empty-row">
                           No tools found.
                         </td>
                       </tr>
@@ -774,7 +839,10 @@ function getToolDrawings(tool) {
                     <tbody>
                       {filteredSavedParts.map((item, index) => {
                         const matchedTool = tools.find((t) => t.id === item.id);
-                        const stockCount = Number(matchedTool?.stock) || 1;
+                        const stockValue =
+                          matchedTool?.stock !== undefined && matchedTool?.stock !== '0'
+                            ? matchedTool.stock
+                            : '1';
                         const itemDrawings = matchedTool
                           ? getToolDrawings(matchedTool)
                           : item.drawings || [];
@@ -813,13 +881,7 @@ function getToolDrawings(tool) {
                               )}
                             </td>
                             <td>
-                              <span
-                                className={`stock-value ${
-                                  stockCount === 0 ? 'empty' : ''
-                                }`}
-                              >
-                                {stockCount}
-                              </span>
+                              <span className="stock-value">{stockValue}</span>
                             </td>
                             <td>
                               <span className="status-pill-saved">● Saved</span>
