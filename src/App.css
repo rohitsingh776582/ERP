@@ -187,6 +187,13 @@
   min-height: calc(100vh - 130px);
 }
 
+.dashboard-bg .stat-card,
+.dashboard-bg .card {
+  background-color: rgba(219, 234, 254, 0.78);
+  border-color: rgba(147, 197, 253, 0.7);
+  backdrop-filter: blur(6px);
+}
+
 .card {
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
