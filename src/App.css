@@ -176,6 +176,17 @@
 }
 
 /* Cards */
+.dashboard-bg {
+  background-image: linear-gradient(rgba(15, 23, 42, 0.55), rgba(15, 23, 42, 0.55)),
+    url('/WhatsApp%20Image%202026-12-16%20at%2023.23.52.jpeg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  border-radius: 16px;
+  padding: 24px;
+  min-height: calc(100vh - 130px);
+}
+
 .card {
   background-color: #ffffff;
   border: 1px solid #e2e8f0;

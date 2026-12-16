@@ -328,8 +328,8 @@ function isSameTool(a, b) {
 
   const menuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: '📊' },
-    { id: 'tool-details', label: 'Tool Details', icon: '🛠️' },
     { id: 'part-master', label: 'Part Master', icon: '📦' },
+    { id: 'tool-details', label: 'Tool Details', icon: '🛠️' },
   ];
 
   const getHeaderInfo = () => {
@@ -389,7 +389,7 @@ function isSameTool(a, b) {
 
         <main className="content">
           {activeMenu === 'dashboard' && (
-            <div>
+            <div className="dashboard-bg">
               <div className="stats-grid">
                 <div className="stat-card">
                   <p>Total Tools</p>
@@ -411,14 +411,14 @@ function isSameTool(a, b) {
                     className="btn btn-primary"
                     onClick={() => setActiveMenu('tool-details')}
                   >
-                    Open Tool Details
+                    Tool Details
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => setActiveMenu('part-master')}
                   >
-                    Open Part Master
+                    Part Master
                   </button>
                 </div>
               </div>
