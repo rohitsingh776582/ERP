@@ -5,6 +5,7 @@ import { initialToolsData } from './data/toolsData';
 const ITEMS_PER_PAGE = 10;
 const TOOLS_STORAGE_KEY = 'admin_tools_data';
 const SAVED_PARTS_STORAGE_KEY = 'admin_saved_parts';
+const PURCHASE_INFO_STORAGE_KEY = 'admin_purchase_info';
 
 const TOOL_TYPES = [
   'CARBIDE DRILL',
@@ -89,6 +90,19 @@ function App() {
   const [editToolData, setEditToolData] = useState(null);
   const [drawingDialog, setDrawingDialog] = useState(null);
   const [deleteConfirmTool, setDeleteConfirmTool] = useState(null);
+  const [purchaseInfo, setPurchaseInfo] = useState(() =>
+    loadFromStorage(PURCHASE_INFO_STORAGE_KEY, {
+      vendor: '',
+      invoice: '',
+      date: '',
+      purchaseOrder: '',
+      value: '',
+    })
+  );
+
+  useEffect(() => {
+    localStorage.setItem(PURCHASE_INFO_STORAGE_KEY, JSON.stringify(purchaseInfo));
+  }, [purchaseInfo]);
 
   useEffect(() => {
     localStorage.setItem(TOOLS_STORAGE_KEY, JSON.stringify(tools));
@@ -104,7 +118,9 @@ function getToolDrawings(tool) {
   return [];
 }
 
-  const [newTool, setNewTool] = useState({
+function createEmptyToolRow(rowId = Date.now()) {
+  return {
+    rowId,
     toolType: 'CARBIDE DRILL',
     toolDia: '',
     fluteLength: '',
@@ -112,7 +128,11 @@ function getToolDrawings(tool) {
     oal: '',
     quantity: '',
     drawings: [],
-  });
+    drawingInput: '',
+  };
+}
+
+  const [toolRows, setToolRows] = useState(() => [createEmptyToolRow(1)]);
 function isSameTool(a, b) {
   return (
     (a.toolType || '').trim().toLowerCase() === (b.toolType || '').trim().toLowerCase() &&
@@ -123,70 +143,114 @@ function isSameTool(a, b) {
   );
 }
 
-  const [drawingInput, setDrawingInput] = useState('');
   const [editDrawingInput, setEditDrawingInput] = useState('');
   const [duplicateError, setDuplicateError] = useState('');
+  const [addedMessage, setAddedMessage] = useState('');
 
-  const handleAddDrawingToNewTool = () => {
-    const trimmed = drawingInput.trim();
-    if (!trimmed) return;
-    setNewTool((prev) => ({
-      ...prev,
-      drawings: prev.drawings.includes(trimmed)
-        ? prev.drawings
-        : [...prev.drawings, trimmed],
-    }));
-    setDrawingInput('');
+  const handleRowFieldChange = (rowId, field, value) => {
+    setToolRows((prev) =>
+      prev.map((row) => (row.rowId === rowId ? { ...row, [field]: value } : row))
+    );
   };
 
-  const handleRemoveDrawingFromNewTool = (drawingToRemove) => {
-    setNewTool((prev) => ({
-      ...prev,
-      drawings: prev.drawings.filter((d) => d !== drawingToRemove),
-    }));
+  const handleAddDrawingToRow = (rowId) => {
+    setToolRows((prev) =>
+      prev.map((row) => {
+        if (row.rowId !== rowId) return row;
+        const trimmed = (row.drawingInput || '').trim();
+        if (!trimmed) return row;
+        return {
+          ...row,
+          drawings: row.drawings.includes(trimmed)
+            ? row.drawings
+            : [...row.drawings, trimmed],
+          drawingInput: '',
+        };
+      })
+    );
+  };
+
+  const handleRemoveDrawingFromRow = (rowId, drawingToRemove) => {
+    setToolRows((prev) =>
+      prev.map((row) =>
+        row.rowId === rowId
+          ? { ...row, drawings: row.drawings.filter((d) => d !== drawingToRemove) }
+          : row
+      )
+    );
+  };
+
+  const handleAddToolRow = () => {
+    setToolRows((prev) => [...prev, createEmptyToolRow(Date.now() + prev.length)]);
+  };
+
+  const handleRemoveToolRow = (rowId) => {
+    setToolRows((prev) =>
+      prev.length > 1 ? prev.filter((row) => row.rowId !== rowId) : prev
+    );
   };
 
   const handleAddTool = (e) => {
     e.preventDefault();
-    if (!newTool.toolType || !newTool.toolDia) return;
+    const validRows = toolRows.filter((row) => row.toolType && row.toolDia.trim() !== '');
+    if (validRows.length === 0) return;
 
-    const alreadyExists = tools.some((item) => isSameTool(item, newTool));
-    if (alreadyExists) {
+    const hasExistingDuplicate = validRows.some((row) =>
+      tools.some((item) => isSameTool(item, row))
+    );
+    const hasInternalDuplicate = validRows.some((row, idx) =>
+      validRows.some((other, otherIdx) => idx !== otherIdx && isSameTool(row, other))
+    );
+
+    if (hasExistingDuplicate || hasInternalDuplicate) {
       setDuplicateError('Already exists! This tool is already in the list.');
       return;
     }
 
     setDuplicateError('');
 
-    const pendingDrawing = drawingInput.trim();
-    const finalDrawings =
-      pendingDrawing && !newTool.drawings.includes(pendingDrawing)
-        ? [...newTool.drawings, pendingDrawing]
-        : newTool.drawings;
-
-    const initialStock = newTool.quantity !== '' ? newTool.quantity : '1';
-    setTools((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        srNo: String(prev.length + 1),
-        ...newTool,
-        drawings: finalDrawings,
-        quantity: initialStock,
-        stock: initialStock,
-      },
-    ]);
-
-    setNewTool({
-      toolType: 'CARBIDE DRILL',
-      toolDia: '',
-      fluteLength: '',
-      shankDia: '',
-      oal: '',
-      quantity: '',
-      drawings: [],
+    const baseTime = Date.now();
+    setTools((prev) => {
+      const nextEntries = validRows.map((row, idx) => {
+        const pendingDrawing = (row.drawingInput || '').trim();
+        const finalDrawings =
+          pendingDrawing && !row.drawings.includes(pendingDrawing)
+            ? [...row.drawings, pendingDrawing]
+            : row.drawings;
+        const initialStock = row.quantity !== '' ? row.quantity : '1';
+        return {
+          id: baseTime + idx,
+          srNo: String(prev.length + idx + 1),
+          vendor: purchaseInfo.vendor.trim(),
+          invoice: purchaseInfo.invoice.trim(),
+          date: purchaseInfo.date,
+          purchaseOrder: purchaseInfo.purchaseOrder.trim(),
+          value: (purchaseInfo.value || '').trim(),
+          toolType: row.toolType,
+          toolDia: row.toolDia.trim(),
+          fluteLength: row.fluteLength.trim(),
+          shankDia: row.shankDia.trim(),
+          oal: row.oal.trim(),
+          drawings: finalDrawings,
+          quantity: initialStock,
+          stock: initialStock,
+        };
+      });
+      return [...prev, ...nextEntries];
     });
-    setDrawingInput('');
+
+    setPurchaseInfo({
+      vendor: '',
+      invoice: '',
+      date: '',
+      purchaseOrder: '',
+      value: '',
+    });
+    setToolRows([createEmptyToolRow(Date.now())]);
+    setAddedMessage(
+      `${validRows.length} tool${validRows.length > 1 ? 's' : ''} added successfully! Check Tool Entries on the left.`
+    );
+    setTimeout(() => setAddedMessage(''), 3000);
   };
 
   const handleSaveTool = (tool) => {
@@ -305,6 +369,11 @@ function isSameTool(a, b) {
       item.fluteLength.toLowerCase().includes(query) ||
       item.shankDia.toLowerCase().includes(query) ||
       item.oal.toLowerCase().includes(query) ||
+      (item.vendor || '').toLowerCase().includes(query) ||
+      (item.invoice || '').toLowerCase().includes(query) ||
+      (item.date || '').toLowerCase().includes(query) ||
+      (item.purchaseOrder || '').toLowerCase().includes(query) ||
+      (item.value || '').toLowerCase().includes(query) ||
       getToolDrawings(item).some((d) => d.toLowerCase().includes(query))
     );
   });
@@ -330,6 +399,7 @@ function isSameTool(a, b) {
     { id: 'dashboard', label: 'Dashboard', icon: '📊' },
     { id: 'part-master', label: 'Part Master', icon: '📦' },
     { id: 'tool-details', label: 'Tool Details', icon: '🛠️' },
+    { id: 'tool-entries', label: 'Tool Entries', icon: '📋' },
   ];
 
   const getHeaderInfo = () => {
@@ -337,7 +407,10 @@ function isSameTool(a, b) {
       return { title: 'Dashboard', subtitle: 'Overview of tools & part master' };
     }
     if (activeMenu === 'tool-details') {
-      return { title: 'Tool Details', subtitle: 'Manage carbide drill specifications' };
+      return { title: 'Tool Details', subtitle: 'Add vendor, invoice & tool specifications' };
+    }
+    if (activeMenu === 'tool-entries') {
+      return { title: 'Tool Entries', subtitle: 'View, update & delete added tools' };
     }
     return { title: 'Part Master', subtitle: 'Manage parts and materials' };
   };
@@ -430,108 +503,239 @@ function isSameTool(a, b) {
               <div className="toolbar">
                 <div className="title-group">
                   <h2 className="section-title">TOOL DETAILS TILL 9-12-2026</h2>
-                  <span className="count-pill">{filteredTools.length} Tools</span>
+                  <span className="count-pill">{tools.length} Tools</span>
                 </div>
-                <div className="search-box">
-                  <span className="search-icon">🔍</span>
+                <button
+                  type="submit"
+                  form="add-tool-form"
+                  className="btn btn-primary add-tool-submit"
+                >
+                  + Add Tool
+                </button>
+              </div>
+
+              <div className="purchase-info-bar">
+                <div className="purchase-field">
+                  <label htmlFor="vendor-input">Vendor</label>
                   <input
+                    id="vendor-input"
                     type="text"
-                    className="search-input"
-                    placeholder="Search tools..."
-                    value={toolSearch}
-                    onChange={(e) => {
-                      setToolSearch(e.target.value);
-                      setToolPage(1);
-                    }}
+                    placeholder="Enter vendor name"
+                    value={purchaseInfo.vendor}
+                    onChange={(e) =>
+                      setPurchaseInfo({ ...purchaseInfo, vendor: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="purchase-field">
+                  <label htmlFor="invoice-input">Invoice</label>
+                  <input
+                    id="invoice-input"
+                    type="text"
+                    placeholder="Enter invoice no."
+                    value={purchaseInfo.invoice}
+                    onChange={(e) =>
+                      setPurchaseInfo({ ...purchaseInfo, invoice: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="purchase-field">
+                  <label htmlFor="date-input">Date</label>
+                  <input
+                    id="date-input"
+                    type="date"
+                    value={purchaseInfo.date}
+                    onChange={(e) =>
+                      setPurchaseInfo({ ...purchaseInfo, date: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="purchase-field">
+                  <label htmlFor="po-input">Purchase Order</label>
+                  <input
+                    id="po-input"
+                    type="text"
+                    placeholder="Enter PO number"
+                    value={purchaseInfo.purchaseOrder}
+                    onChange={(e) =>
+                      setPurchaseInfo({
+                        ...purchaseInfo,
+                        purchaseOrder: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="purchase-field">
+                  <label htmlFor="value-input">Value</label>
+                  <input
+                    id="value-input"
+                    type="text"
+                    placeholder="Enter value"
+                    value={purchaseInfo.value || ''}
+                    onChange={(e) =>
+                      setPurchaseInfo({
+                        ...purchaseInfo,
+                        value: e.target.value,
+                      })
+                    }
                   />
                 </div>
               </div>
 
-              <form className="add-form" onSubmit={handleAddTool}>
-                <select
-                  value={newTool.toolType}
-                  onChange={(e) => setNewTool({ ...newTool, toolType: e.target.value })}
-                  required
-                >
-                  {TOOL_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {type}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  placeholder="TOOL DIA"
-                  value={newTool.toolDia}
-                  onChange={(e) => setNewTool({ ...newTool, toolDia: e.target.value })}
-                  required
-                />
-                <input
-                  type="text"
-                  placeholder="FLUTE LENGTH"
-                  value={newTool.fluteLength}
-                  onChange={(e) => setNewTool({ ...newTool, fluteLength: e.target.value })}
-                />
-                <input
-                  type="text"
-                  placeholder="SHANK DIA"
-                  value={newTool.shankDia}
-                  onChange={(e) => setNewTool({ ...newTool, shankDia: e.target.value })}
-                />
-                <input
-                  type="text"
-                  placeholder="OAL"
-                  value={newTool.oal}
-                  onChange={(e) => setNewTool({ ...newTool, oal: e.target.value })}
-                />
-                <div className="drawing-input-group">
-                  <input
-                    type="text"
-                    placeholder="Drawing (e.g. 1500.248.1902.08)"
-                    value={drawingInput}
-                    onChange={(e) => setDrawingInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddDrawingToNewTool();
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn-add-drawing"
-                    onClick={handleAddDrawingToNewTool}
-                    title="Add Drawing"
-                  >
-                    +
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="Quantity"
-                  value={newTool.quantity}
-                  onChange={(e) => setNewTool({ ...newTool, quantity: e.target.value })}
-                />
-                <button type="submit" className="btn btn-primary">
-                  + Add Tool
-                </button>
-                {newTool.drawings.length > 0 && (
-                  <div className="drawing-tags-bar">
-                    {newTool.drawings.map((drawing) => (
-                      <span key={drawing} className="drawing-chip">
-                        {drawing}
-                        <button
-                          type="button"
-                          className="drawing-remove"
-                          onClick={() => handleRemoveDrawingFromNewTool(drawing)}
+              <form id="add-tool-form" className="add-form" onSubmit={handleAddTool}>
+                {toolRows.map((row, rowIndex) => (
+                  <div key={row.rowId} className="tool-row-block">
+                    <div className="tool-entry-row">
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>Tool Type</label>}
+                        <select
+                          value={row.toolType}
+                          onChange={(e) =>
+                            handleRowFieldChange(row.rowId, 'toolType', e.target.value)
+                          }
+                          required
                         >
-                          ×
-                        </button>
-                      </span>
-                    ))}
+                          {TOOL_TYPES.map((type) => (
+                            <option key={type} value={type}>
+                              {type}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>Tool Dia</label>}
+                        <input
+                          type="text"
+                          placeholder="e.g. 0.5"
+                          value={row.toolDia}
+                          onChange={(e) =>
+                            handleRowFieldChange(row.rowId, 'toolDia', e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>Flute Length</label>}
+                        <input
+                          type="text"
+                          placeholder="e.g. 6"
+                          value={row.fluteLength}
+                          onChange={(e) =>
+                            handleRowFieldChange(
+                              row.rowId,
+                              'fluteLength',
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>Shank Dia</label>}
+                        <input
+                          type="text"
+                          placeholder="e.g. 3"
+                          value={row.shankDia}
+                          onChange={(e) =>
+                            handleRowFieldChange(row.rowId, 'shankDia', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>OAL</label>}
+                        <input
+                          type="text"
+                          placeholder="e.g. 50"
+                          value={row.oal}
+                          onChange={(e) =>
+                            handleRowFieldChange(row.rowId, 'oal', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>Drawing</label>}
+                        <div className="drawing-input-group">
+                          <input
+                            type="text"
+                            placeholder="e.g. 1500.248.1902.08"
+                            value={row.drawingInput}
+                            onChange={(e) =>
+                              handleRowFieldChange(
+                                row.rowId,
+                                'drawingInput',
+                                e.target.value
+                              )
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddDrawingToRow(row.rowId);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn-add-drawing"
+                            onClick={() => handleAddDrawingToRow(row.rowId)}
+                            title="Add Drawing"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <div className="form-field">
+                        {rowIndex === 0 && <label>Quantity</label>}
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="1"
+                          value={row.quantity}
+                          onChange={(e) =>
+                            handleRowFieldChange(row.rowId, 'quantity', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="row-actions">
+                        {rowIndex === 0 ? (
+                          <button
+                            type="button"
+                            className="btn-row-add"
+                            onClick={handleAddToolRow}
+                            title="Add another row"
+                          >
+                            +
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-row-remove"
+                            onClick={() => handleRemoveToolRow(row.rowId)}
+                            title="Remove this row"
+                          >
+                            −
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {row.drawings.length > 0 && (
+                      <div className="drawing-tags-bar">
+                        {row.drawings.map((drawing) => (
+                          <span key={drawing} className="drawing-chip">
+                            {drawing}
+                            <button
+                              type="button"
+                              className="drawing-remove"
+                              onClick={() =>
+                                handleRemoveDrawingFromRow(row.rowId, drawing)
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
+                ))}
               </form>
 
               {duplicateError && (
@@ -547,16 +751,55 @@ function isSameTool(a, b) {
                 </div>
               )}
 
+              {addedMessage && (
+                <div className="success-banner">
+                  <span>✓ {addedMessage}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '4px 10px', fontSize: '12px' }}
+                    onClick={() => setActiveMenu('tool-entries')}
+                  >
+                    Open Tool Entries
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeMenu === 'tool-entries' && (
+            <div className="card">
+              <div className="toolbar">
+                <div className="title-group">
+                  <h2 className="section-title">Tool Entries</h2>
+                  <span className="count-pill">{filteredTools.length} Tools</span>
+                </div>
+                <div className="search-box">
+                  <span className="search-icon">🔍</span>
+                  <input
+                    type="text"
+                    className="search-input"
+                    placeholder="Search tools, vendor, invoice..."
+                    value={toolSearch}
+                    onChange={(e) => {
+                      setToolSearch(e.target.value);
+                      setToolPage(1);
+                    }}
+                  />
+                </div>
+              </div>
+
               <div className="table-wrapper">
-                <table className="data-table">
+                <table className="data-table entries-table">
                   <thead>
                     <tr>
                       <th>SR NO</th>
-                      <th>Tool Type drill</th>
-                      <th>TOOL DIA</th>
-                      <th>FLUTE LENGTH</th>
-                      <th>SHANK DIA</th>
-                      <th>OAL</th>
+                      <th>Vendor</th>
+                      <th>Invoice</th>
+                      <th>Date</th>
+                      <th>Purchase Order</th>
+                      <th>Value</th>
+                      <th>Description</th>
                       <th>Drawing</th>
                       <th>Quantity</th>
                       <th>Action</th>
@@ -577,32 +820,14 @@ function isSameTool(a, b) {
                             {isEditing ? (
                               <>
                                 <td>
-                                  <select
-                                    className="inline-edit-select"
-                                    value={editToolData.toolType}
-                                    onChange={(e) =>
-                                      setEditToolData({
-                                        ...editToolData,
-                                        toolType: e.target.value,
-                                      })
-                                    }
-                                  >
-                                    {TOOL_TYPES.map((type) => (
-                                      <option key={type} value={type}>
-                                        {type}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </td>
-                                <td>
                                   <input
                                     type="text"
                                     className="inline-edit-input"
-                                    value={editToolData.toolDia}
+                                    value={editToolData.vendor || ''}
                                     onChange={(e) =>
                                       setEditToolData({
                                         ...editToolData,
-                                        toolDia: e.target.value,
+                                        vendor: e.target.value,
                                       })
                                     }
                                   />
@@ -611,11 +836,25 @@ function isSameTool(a, b) {
                                   <input
                                     type="text"
                                     className="inline-edit-input"
-                                    value={editToolData.fluteLength}
+                                    value={editToolData.invoice || ''}
                                     onChange={(e) =>
                                       setEditToolData({
                                         ...editToolData,
-                                        fluteLength: e.target.value,
+                                        invoice: e.target.value,
+                                      })
+                                    }
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="date"
+                                    className="inline-edit-input"
+                                    style={{ width: '125px' }}
+                                    value={editToolData.date || ''}
+                                    onChange={(e) =>
+                                      setEditToolData({
+                                        ...editToolData,
+                                        date: e.target.value,
                                       })
                                     }
                                   />
@@ -624,11 +863,11 @@ function isSameTool(a, b) {
                                   <input
                                     type="text"
                                     className="inline-edit-input"
-                                    value={editToolData.shankDia}
+                                    value={editToolData.purchaseOrder || ''}
                                     onChange={(e) =>
                                       setEditToolData({
                                         ...editToolData,
-                                        shankDia: e.target.value,
+                                        purchaseOrder: e.target.value,
                                       })
                                     }
                                   />
@@ -637,14 +876,82 @@ function isSameTool(a, b) {
                                   <input
                                     type="text"
                                     className="inline-edit-input"
-                                    value={editToolData.oal}
+                                    value={editToolData.value || ''}
                                     onChange={(e) =>
                                       setEditToolData({
                                         ...editToolData,
-                                        oal: e.target.value,
+                                        value: e.target.value,
                                       })
                                     }
                                   />
+                                </td>
+                                <td>
+                                  <div className="inline-desc-editor">
+                                    <select
+                                      className="inline-edit-select"
+                                      value={editToolData.toolType}
+                                      onChange={(e) =>
+                                        setEditToolData({
+                                          ...editToolData,
+                                          toolType: e.target.value,
+                                        })
+                                      }
+                                    >
+                                      {TOOL_TYPES.map((type) => (
+                                        <option key={type} value={type}>
+                                          {type}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      type="text"
+                                      className="inline-edit-input"
+                                      placeholder="Dia"
+                                      value={editToolData.toolDia}
+                                      onChange={(e) =>
+                                        setEditToolData({
+                                          ...editToolData,
+                                          toolDia: e.target.value,
+                                        })
+                                      }
+                                    />
+                                    <input
+                                      type="text"
+                                      className="inline-edit-input"
+                                      placeholder="Flute"
+                                      value={editToolData.fluteLength}
+                                      onChange={(e) =>
+                                        setEditToolData({
+                                          ...editToolData,
+                                          fluteLength: e.target.value,
+                                        })
+                                      }
+                                    />
+                                    <input
+                                      type="text"
+                                      className="inline-edit-input"
+                                      placeholder="Shank"
+                                      value={editToolData.shankDia}
+                                      onChange={(e) =>
+                                        setEditToolData({
+                                          ...editToolData,
+                                          shankDia: e.target.value,
+                                        })
+                                      }
+                                    />
+                                    <input
+                                      type="text"
+                                      className="inline-edit-input"
+                                      placeholder="OAL"
+                                      value={editToolData.oal}
+                                      onChange={(e) =>
+                                        setEditToolData({
+                                          ...editToolData,
+                                          oal: e.target.value,
+                                        })
+                                      }
+                                    />
+                                  </div>
                                 </td>
                                 <td>
                                   <div className="inline-drawing-editor">
@@ -723,13 +1030,16 @@ function isSameTool(a, b) {
                               </>
                             ) : (
                               <>
+                                <td className="num-cell">{tool.vendor || '—'}</td>
+                                <td className="num-cell">{tool.invoice || '—'}</td>
+                                <td className="num-cell">{tool.date || '—'}</td>
+                                <td className="num-cell">{tool.purchaseOrder || '—'}</td>
+                                <td className="num-cell">{tool.value || '—'}</td>
                                 <td>
-                                  <span className="type-badge">{tool.toolType}</span>
+                                  <span className="part-spec-chip">
+                                    {`${tool.toolType.toLowerCase()} ${tool.toolDia} * ${tool.fluteLength} * ${tool.shankDia} * ${tool.oal}`}
+                                  </span>
                                 </td>
-                                <td className="num-cell">{tool.toolDia}</td>
-                                <td className="num-cell">{tool.fluteLength}</td>
-                                <td className="num-cell">{tool.shankDia}</td>
-                                <td className="num-cell">{tool.oal}</td>
                                 <td>
                                   {getToolDrawings(tool).length > 0 ? (
                                     <span className="drawing-count-badge">
@@ -776,7 +1086,7 @@ function isSameTool(a, b) {
                       })
                     ) : (
                       <tr>
-                        <td colSpan="9" className="empty-row">
+                        <td colSpan="10" className="empty-row">
                           No tools found.
                         </td>
                       </tr>
