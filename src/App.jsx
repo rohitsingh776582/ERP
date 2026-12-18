@@ -135,7 +135,8 @@ function App() {
   const [editingToolId, setEditingToolId] = useState(null);
   const [editToolData, setEditToolData] = useState(null);
   const [drawingDialog, setDrawingDialog] = useState(null);
-  const [deleteConfirmTool, setDeleteConfirmTool] = useState(null);
+  const [selectedConsumptionDrawing, setSelectedConsumptionDrawing] = useState('ALL');
+  const [hoveredChartPoint, setHoveredChartPoint] = useState(null);
   const [purchaseInfo, setPurchaseInfo] = useState(() =>
     loadFromStorage(PURCHASE_INFO_STORAGE_KEY, {
       vendor: '',
@@ -377,16 +378,10 @@ function isSameTool(a, b) {
     setEditDrawingInput('');
   };
 
-  const handleConfirmDeleteTool = () => {
-    if (!deleteConfirmTool) return;
-    const id = deleteConfirmTool.id;
-    setTools((prev) => prev.filter((item) => item.id !== id));
-    setSavedParts((prev) => prev.filter((item) => item.id !== id));
-    if (editingToolId === id) {
-      setEditingToolId(null);
-      setEditToolData(null);
-    }
-    setDeleteConfirmTool(null);
+  const handleSetToolActive = (id, isActive) => {
+    setTools((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, isActive } : item))
+    );
   };
 
   const filteredTools = tools.filter((item) => {
@@ -430,6 +425,7 @@ function isSameTool(a, b) {
     { id: 'part-master', label: 'Part Master', icon: '📦' },
     { id: 'tool-details', label: 'Tool Details', icon: '🛠️' },
     { id: 'tool-entries', label: 'Tool Entries', icon: '📋' },
+    { id: 'analytics', label: 'Analytics', icon: '📈' },
   ];
 
   const getHeaderInfo = () => {
@@ -442,8 +438,103 @@ function isSameTool(a, b) {
     if (activeMenu === 'tool-entries') {
       return { title: 'Tool Entries', subtitle: 'View, update & delete added tools' };
     }
+    if (activeMenu === 'analytics') {
+      return { title: 'Analytics', subtitle: 'Purchase trends, stock & tool distribution' };
+    }
     return { title: 'Part Master', subtitle: 'Manage parts and materials' };
   };
+
+  const totalPurchaseValue = tools.reduce(
+    (sum, t) => sum + (Number(String(t.value || '0').replace(/[^0-9.]/g, '')) || 0),
+    0
+  );
+
+  const typeCounts = tools.reduce((acc, t) => {
+    const key = t.toolType || 'OTHER';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  const typeDistribution = Object.entries(typeCounts).sort((a, b) => b[1] - a[1]);
+
+  const weeklyToolValues = TOOL_TYPES.map((type) => typeCounts[type] || 0);
+  const maxWeeks = Math.max(4, ...weeklyToolValues);
+  const weekTicks = [0, 1, 2, 3, 4].map((step) => Math.round((maxWeeks * step) / 4));
+  const chartW = 720;
+  const chartH = 250;
+  const padL = 68;
+  const padR = 26;
+  const padT = 18;
+  const padB = 54;
+  const plotW = chartW - padL - padR;
+  const plotH = chartH - padT - padB;
+  const chartPoints = TOOL_TYPES.map((type, i) => {
+    const val = weeklyToolValues[i];
+    return {
+      x: padL + (i * plotW) / (TOOL_TYPES.length - 1),
+      y: padT + plotH - (val / maxWeeks) * plotH,
+      val,
+      label: type,
+    };
+  });
+  const buildSmoothPaths = (points) => {
+    const line = points.reduce((acc, pt, idx, arr) => {
+      if (idx === 0) return `M ${pt.x} ${pt.y}`;
+      const prev = arr[idx - 1];
+      const cx = (prev.x + pt.x) / 2;
+      return `${acc} C ${cx} ${prev.y}, ${cx} ${pt.y}, ${pt.x} ${pt.y}`;
+    }, '');
+    const area = `${line} L ${points[points.length - 1].x} ${padT + plotH} L ${points[0].x} ${padT + plotH} Z`;
+    return { line, area };
+  };
+
+  const { line: linePath, area: areaPath } = buildSmoothPaths(chartPoints);
+
+  const allDrawingsList = Array.from(
+    new Set(tools.flatMap((t) => getToolDrawings(t)))
+  );
+
+  const drawingsByToolType = tools.reduce((acc, t) => {
+    const key = t.toolType || 'OTHER';
+    if (!acc[key]) acc[key] = [];
+    getToolDrawings(t).forEach((d) => {
+      if (!acc[key].includes(d)) acc[key].push(d);
+    });
+    return acc;
+  }, {});
+
+  const consumptionByType = tools
+    .filter((t) =>
+      selectedConsumptionDrawing === 'ALL'
+        ? true
+        : getToolDrawings(t).includes(selectedConsumptionDrawing)
+    )
+    .reduce((acc, t) => {
+      const key = t.toolType || 'OTHER';
+      const val = Number(String(t.consumption || '0').replace(/[^0-9.]/g, '')) || 0;
+      acc[key] = (acc[key] || 0) + val;
+      return acc;
+    }, {});
+  const consumptionValues = TOOL_TYPES.map((type) => consumptionByType[type] || 0);
+  const maxConsumption = Math.max(
+    50,
+    Math.ceil(Math.max(0, ...consumptionValues) / 10) * 10
+  );
+  const tickStep = maxConsumption <= 100 ? 10 : Math.ceil(maxConsumption / 50) * 10;
+  const consumptionTicks = [];
+  for (let v = 0; v <= maxConsumption; v += tickStep) {
+    consumptionTicks.push(v);
+  }
+  const consumptionPoints = TOOL_TYPES.map((type, i) => {
+    const val = consumptionValues[i];
+    return {
+      x: padL + (i * plotW) / (TOOL_TYPES.length - 1),
+      y: padT + plotH - (val / maxConsumption) * plotH,
+      val,
+      label: type,
+    };
+  });
+  const { line: consLinePath, area: consAreaPath } =
+    buildSmoothPaths(consumptionPoints);
 
   const headerInfo = getHeaderInfo();
 
@@ -840,8 +931,12 @@ function isSameTool(a, b) {
                     {paginatedTools.length > 0 ? (
                       paginatedTools.map((tool, index) => {
                         const isSaved = savedParts.some((item) => item.id === tool.id);
+                        const isToolActive = tool.isActive !== false;
                         return (
-                          <tr key={tool.id}>
+                          <tr
+                            key={tool.id}
+                            className={isToolActive ? '' : 'row-inactive'}
+                          >
                             <td>
                               <span className="sr-badge">
                                 {(safeToolPage - 1) * ITEMS_PER_PAGE + index + 1}
@@ -897,10 +992,21 @@ function isSameTool(a, b) {
                                     </button>
                                     <button
                                       type="button"
-                                      className="btn btn-delete"
-                                      onClick={() => setDeleteConfirmTool(tool)}
+                                      className={`btn btn-status-active ${
+                                        isToolActive ? 'selected' : 'muted'
+                                      }`}
+                                      onClick={() => handleSetToolActive(tool.id, true)}
                                     >
-                                      Delete
+                                      Active
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`btn btn-status-inactive ${
+                                        !isToolActive ? 'selected' : 'muted'
+                                      }`}
+                                      onClick={() => handleSetToolActive(tool.id, false)}
+                                    >
+                                      Inactive
                                     </button>
                                   </div>
                                 </td>
@@ -1035,6 +1141,376 @@ function isSameTool(a, b) {
                   <p>Tool Details me kisi bhi row par Save button click karein.</p>
                 </div>
               )}
+            </div>
+          )}
+
+          {activeMenu === 'analytics' && (
+            <div className="analytics-page">
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="kpi-label">
+                    <span className="kpi-dot blue">●</span> First Pass Yield (FPY)
+                  </div>
+                  <div className="kpi-value blue">96.8%</div>
+                  <div className="kpi-trend green">↑ 1.2% FROM LAST MONTH</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">
+                    <span className="kpi-dot red">●</span> Incoming Rejection Rate
+                  </div>
+                  <div className="kpi-value red">2.4%</div>
+                  <div className="kpi-trend red">↑ 0.3% FROM LAST MONTH</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">
+                    <span className="kpi-dot cyan">●</span> In-Process Rejection Rate
+                  </div>
+                  <div className="kpi-value cyan">1.8%</div>
+                  <div className="kpi-trend green">↓ 0.5% FROM LAST MONTH</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">
+                    <span className="kpi-dot green">●</span> Purchase Value
+                  </div>
+                  <div className="kpi-value green">
+                    ₹{totalPurchaseValue.toLocaleString('en-IN')}
+                  </div>
+                  <div className="kpi-trend green">↑ TOTAL RECORDED VALUE</div>
+                </div>
+              </div>
+
+              <div className="charts-grid">
+                <div className="card chart-card">
+                  <h3 className="chart-title">📈 Weekly Tool Trends</h3>
+                  <div className="svg-chart-wrap">
+                    <svg viewBox={`0 0 ${chartW} ${chartH}`} className="trend-svg">
+                      <defs>
+                        <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#4f6ef7" stopOpacity="0.24" />
+                          <stop offset="100%" stopColor="#4f6ef7" stopOpacity="0.02" />
+                        </linearGradient>
+                      </defs>
+                      {weekTicks.map((weekVal, idx) => {
+                        const y = padT + plotH - (weekVal / maxWeeks) * plotH;
+                        const prevVal = idx > 0 ? weekTicks[idx - 1] : 0;
+                        return (
+                          <g key={weekVal}>
+                            <line
+                              x1={padL}
+                              y1={y}
+                              x2={chartW - padR}
+                              y2={y}
+                              stroke="#e2e8f0"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x={padL - 8}
+                              y={y + 4}
+                              textAnchor="end"
+                              className="chart-axis-text"
+                            >
+                              {weekVal === 0
+                                ? '0 Week'
+                                : `${prevVal}-${weekVal} Week`}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      {chartPoints.map((pt) => (
+                        <g key={pt.label}>
+                          <line
+                            x1={pt.x}
+                            y1={padT}
+                            x2={pt.x}
+                            y2={padT + plotH}
+                            stroke="#f1f5f9"
+                            strokeWidth="1"
+                          />
+                          <text
+                            x={pt.x}
+                            y={padT + plotH + 16}
+                            textAnchor="end"
+                            transform={`rotate(-24 ${pt.x} ${padT + plotH + 16})`}
+                            className="chart-axis-text"
+                          >
+                            {pt.label}
+                          </text>
+                        </g>
+                      ))}
+                      <path d={areaPath} fill="url(#trendAreaGrad)" />
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke="#4f6ef7"
+                        strokeWidth="2.5"
+                      />
+                      {chartPoints.map((pt) => {
+                        const isHovered =
+                          hoveredChartPoint?.chart === 'weekly' &&
+                          hoveredChartPoint?.label === pt.label;
+                        return (
+                          <circle
+                            key={pt.label}
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={isHovered ? 6.5 : 4.5}
+                            fill={isHovered ? '#4f6ef7' : '#ffffff'}
+                            stroke="#4f6ef7"
+                            strokeWidth="2"
+                            style={{ cursor: 'pointer' }}
+                            onMouseEnter={() =>
+                              setHoveredChartPoint({
+                                chart: 'weekly',
+                                label: pt.label,
+                                metric: `${pt.val} Week`,
+                                leftPct: (pt.x / chartW) * 100,
+                                topPct: (pt.y / chartH) * 100,
+                              })
+                            }
+                            onMouseLeave={() => setHoveredChartPoint(null)}
+                          />
+                        );
+                      })}
+                    </svg>
+                    {hoveredChartPoint?.chart === 'weekly' && (
+                      <div
+                        className={`chart-tooltip ${
+                          hoveredChartPoint.topPct < 45 ? 'below' : ''
+                        }`}
+                        style={{
+                          left: `${Math.min(84, Math.max(16, hoveredChartPoint.leftPct))}%`,
+                          top: `${hoveredChartPoint.topPct}%`,
+                        }}
+                      >
+                        <div className="tooltip-title">{hoveredChartPoint.label}</div>
+                        <div className="tooltip-metric">{hoveredChartPoint.metric}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="card chart-card">
+                  <h3 className="chart-title">⏱️ Tool Distribution</h3>
+                  <div className="dist-total">
+                    ₹ {totalPurchaseValue.toLocaleString('en-IN')}
+                  </div>
+                  <div className="dist-list">
+                    {typeDistribution.map(([type, count]) => {
+                      const pct = tools.length
+                        ? Math.round((count / tools.length) * 100)
+                        : 0;
+                      return (
+                        <div key={type} className="dist-item">
+                          <div className="dist-item-head">
+                            <span>{type}</span>
+                            <span>
+                              {count} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="dist-bar-bg">
+                            <div
+                              className="dist-bar-fill"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="charts-grid">
+                <div className="card chart-card">
+                  <div className="chart-header-row">
+                    <h3 className="chart-title" style={{ marginBottom: 0 }}>
+                      📊 Tool Consumption (Pcs)
+                    </h3>
+                    <div className="chart-filter-box">
+                      <label htmlFor="drawing-chart-filter">Drawing:</label>
+                      <select
+                        id="drawing-chart-filter"
+                        value={selectedConsumptionDrawing}
+                        onChange={(e) => setSelectedConsumptionDrawing(e.target.value)}
+                      >
+                        <option value="ALL">All Drawings</option>
+                        {allDrawingsList.map((drawing) => (
+                          <option key={drawing} value={drawing}>
+                            {drawing}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="svg-chart-wrap">
+                    <svg viewBox={`0 0 ${chartW} ${chartH}`} className="trend-svg">
+                      <defs>
+                        <linearGradient id="consAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#10b981" stopOpacity="0.24" />
+                          <stop offset="100%" stopColor="#10b981" stopOpacity="0.02" />
+                        </linearGradient>
+                      </defs>
+                      {consumptionTicks.map((pcsVal) => {
+                        const y = padT + plotH - (pcsVal / maxConsumption) * plotH;
+                        return (
+                          <g key={pcsVal}>
+                            <line
+                              x1={padL}
+                              y1={y}
+                              x2={chartW - padR}
+                              y2={y}
+                              stroke="#e2e8f0"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x={padL - 8}
+                              y={y + 4}
+                              textAnchor="end"
+                              className="chart-axis-text"
+                            >
+                              {pcsVal === 0
+                                ? '0 Pcs'
+                                : `${pcsVal - tickStep}-${pcsVal} Pcs`}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      {consumptionPoints.map((pt) => (
+                        <g key={pt.label}>
+                          <line
+                            x1={pt.x}
+                            y1={padT}
+                            x2={pt.x}
+                            y2={padT + plotH}
+                            stroke="#f1f5f9"
+                            strokeWidth="1"
+                          />
+                          <text
+                            x={pt.x}
+                            y={padT + plotH + 16}
+                            textAnchor="end"
+                            transform={`rotate(-24 ${pt.x} ${padT + plotH + 16})`}
+                            className="chart-axis-text"
+                          >
+                            {pt.label}
+                          </text>
+                        </g>
+                      ))}
+                      <path d={consAreaPath} fill="url(#consAreaGrad)" />
+                      <path
+                        d={consLinePath}
+                        fill="none"
+                        stroke="#10b981"
+                        strokeWidth="2.5"
+                      />
+                      {consumptionPoints.map((pt) => {
+                        const isHovered =
+                          hoveredChartPoint?.chart === 'consumption' &&
+                          hoveredChartPoint?.label === pt.label;
+                        const toolDrawings =
+                          selectedConsumptionDrawing === 'ALL'
+                            ? drawingsByToolType[pt.label] || []
+                            : (drawingsByToolType[pt.label] || []).includes(
+                                  selectedConsumptionDrawing
+                                )
+                              ? [selectedConsumptionDrawing]
+                              : [];
+                        return (
+                          <circle
+                            key={pt.label}
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={isHovered ? 6.5 : 4.5}
+                            fill={isHovered ? '#10b981' : '#ffffff'}
+                            stroke="#10b981"
+                            strokeWidth="2"
+                            style={{ cursor: 'pointer' }}
+                            onMouseEnter={() =>
+                              setHoveredChartPoint({
+                                chart: 'consumption',
+                                label: pt.label,
+                                metric: `${pt.val} Pcs`,
+                                drawings: toolDrawings,
+                                leftPct: (pt.x / chartW) * 100,
+                                topPct: (pt.y / chartH) * 100,
+                              })
+                            }
+                            onMouseLeave={() => setHoveredChartPoint(null)}
+                          />
+                        );
+                      })}
+                    </svg>
+                    {hoveredChartPoint?.chart === 'consumption' && (
+                      <div
+                        className={`chart-tooltip ${
+                          hoveredChartPoint.topPct < 45 ? 'below' : ''
+                        }`}
+                        style={{
+                          left: `${Math.min(84, Math.max(16, hoveredChartPoint.leftPct))}%`,
+                          top: `${hoveredChartPoint.topPct}%`,
+                        }}
+                      >
+                        <div className="tooltip-title">{hoveredChartPoint.label}</div>
+                        <div className="tooltip-metric">{hoveredChartPoint.metric}</div>
+                        <div className="tooltip-drawings">
+                          Drawings ({hoveredChartPoint.drawings.length}):{' '}
+                          {hoveredChartPoint.drawings.length > 0
+                            ? hoveredChartPoint.drawings.join(', ')
+                            : 'None'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="card chart-card">
+                  <h3 className="chart-title">🛠️ Tool-wise Running Drawings</h3>
+                  <div className="tool-drawing-map-list">
+                    {tools.filter((t) => getToolDrawings(t).length > 0).length > 0 ? (
+                      tools
+                        .filter((t) => getToolDrawings(t).length > 0)
+                        .map((tool, idx) => (
+                          <div key={tool.id} className="tool-drawing-map-item">
+                            <div className="tool-drawing-map-head">
+                              <span className="type-badge">
+                                {getToolCode(tool, idx)} • {tool.toolType}
+                              </span>
+                              <span className="tool-drawing-spec">
+                                {tool.toolDia} * {tool.fluteLength} * {tool.shankDia} *{' '}
+                                {tool.oal}
+                              </span>
+                            </div>
+                            <div className="drawing-list" style={{ justifyContent: 'flex-start' }}>
+                              {getToolDrawings(tool).map((drawing) => (
+                                <button
+                                  key={drawing}
+                                  type="button"
+                                  className={`drawing-chip drawing-chip-btn ${
+                                    selectedConsumptionDrawing === drawing ? 'selected' : ''
+                                  }`}
+                                  onClick={() =>
+                                    setSelectedConsumptionDrawing(
+                                      selectedConsumptionDrawing === drawing
+                                        ? 'ALL'
+                                        : drawing
+                                    )
+                                  }
+                                  title="Click to filter graph by this drawing"
+                                >
+                                  {drawing}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))
+                    ) : (
+                      <p className="sr-empty" style={{ textAlign: 'center', padding: '20px 0' }}>
+                        No drawings assigned to tools yet.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </main>
@@ -1320,55 +1796,6 @@ function isSameTool(a, b) {
         </div>
       )}
 
-      {/* Delete Confirmation Dialog */}
-      {deleteConfirmTool && (
-        <div
-          className="dialog-overlay"
-          onClick={() => setDeleteConfirmTool(null)}
-        >
-          <div
-            className="dialog-box"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="dialog-header">
-              <div>
-                <h3>Confirm Delete</h3>
-                <p>Are you sure you want to delete this tool?</p>
-              </div>
-              <button
-                type="button"
-                className="dialog-close-btn"
-                onClick={() => setDeleteConfirmTool(null)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="dialog-body">
-              <div className="part-spec-chip">
-                {deleteConfirmTool.toolType} • {deleteConfirmTool.toolDia} *{' '}
-                {deleteConfirmTool.fluteLength} * {deleteConfirmTool.shankDia} *{' '}
-                {deleteConfirmTool.oal}
-              </div>
-            </div>
-            <div className="dialog-footer" style={{ gap: '10px' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setDeleteConfirmTool(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-delete"
-                onClick={handleConfirmDeleteTool}
-              >
-                Yes, Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
